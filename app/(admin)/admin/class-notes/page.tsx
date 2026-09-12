@@ -45,17 +45,25 @@ export default function AdminClassNotesPage() {
 
   async function togglePublished(note: ClassNote) {
     setUpdatingId(note.id); setMessage(''); setError('');
-    const { error: updateError } = await supabase.from('class_notes').update({ is_published: !note.is_published, updated_at: new Date().toISOString() }).eq('id', note.id);
-    if (updateError) setError(updateError.message); else { setMessage(note.is_published ? 'Class note unpublished.' : 'Class note published.'); await loadNotes(); }
-    setUpdatingId(null);
+    try {
+      const response = await fetch(`/api/class-notes/${note.id}`, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ is_published: !note.is_published }) });
+      const data = await response.json().catch(() => null);
+      if (!response.ok) throw new Error(data?.error || 'Could not update class note.');
+      setMessage(note.is_published ? 'Class note unpublished.' : 'Class note published.'); await loadNotes();
+    } catch (err) { setError(err instanceof Error ? err.message : 'Could not update class note.'); }
+    finally { setUpdatingId(null); }
   }
 
   async function deleteNote(note: ClassNote) {
-    if (!window.confirm(`Delete "${note.title}"?`)) return; setUpdatingId(note.id); setMessage(''); setError('');
-    const { data: noteData } = await supabase.from('class_notes').select('file_path').eq('id', note.id).single();
-    const { error: dbError } = await supabase.from('class_notes').delete().eq('id', note.id);
-    if (dbError) setError(dbError.message); else { if (noteData?.file_path) await supabase.storage.from('class-notes').remove([noteData.file_path]); setMessage('Class note deleted.'); await loadNotes(); }
-    setUpdatingId(null);
+    if (!window.confirm(`Delete "${note.title}"?`)) return;
+    setUpdatingId(note.id); setMessage(''); setError('');
+    try {
+      const response = await fetch(`/api/class-notes/${note.id}`, { method: 'DELETE' });
+      const data = await response.json().catch(() => null);
+      if (!response.ok) throw new Error(data?.error || 'Could not delete class note.');
+      setMessage('Class note deleted.'); await loadNotes();
+    } catch (err) { setError(err instanceof Error ? err.message : 'Could not delete class note.'); }
+    finally { setUpdatingId(null); }
   }
 
   return <div className="space-y-6 pb-10">
