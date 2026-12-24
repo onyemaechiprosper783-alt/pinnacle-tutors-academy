@@ -51,7 +51,8 @@ export async function GET() {
   }
 
   const safeAttempts = rows.map(({ config, ...attempt }) => {
-    const roundId = (config as { round_id?: string | null } | null)?.round_id;
+    const challengeConfig = config as { round_id?: string | null; challenge?: { round_id?: string | null } | null } | null;
+    const roundId = challengeConfig?.round_id ?? challengeConfig?.challenge?.round_id;
     const hideResult = Boolean(roundId) && !releasedRounds.has(roundId!);
     return hideResult
       ? { ...attempt, score: null, correct_count: null, incorrect_count: null, unanswered_count: null }
