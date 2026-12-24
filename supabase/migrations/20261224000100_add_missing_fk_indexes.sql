@@ -161,7 +161,7 @@ set
   submitted_at = coalesce(p.submitted_at, e.submitted_at),
   time_used_seconds = coalesce(p.time_used_seconds, e.time_used_seconds),
   score = case
-    when e.score is not null then round(e.score)::integer
+    when e.score is not null then round(e.score::numeric, 2)
     else p.score
   end
 from public.exam_attempts e
