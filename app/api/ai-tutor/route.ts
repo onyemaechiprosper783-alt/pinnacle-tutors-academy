@@ -3,6 +3,7 @@ import { GoogleGenAI } from '@google/genai';
 import { getCurrentProfile } from '@/lib/supabase/server';
 
 export const dynamic = 'force-dynamic';
+export const runtime = 'nodejs';
 
 const SYSTEM_PROMPT = `You are Nia, the AI Tutor for Pinnacle Tutors Academy. You are a patient, intelligent teacher. Explain answers clearly and at an appropriate student level. Prefer step-by-step teaching, examples, and simple language. Help with school subjects, exam preparation, concepts, calculations, writing, study skills, and general educational questions. If a student asks for an answer, explain the reasoning so they learn it. Never claim certainty when you are unsure; say what you know and suggest how to verify uncertain facts. Do not help a student cheat on an active exam or challenge.`;
 
@@ -34,8 +35,8 @@ export async function POST(request: Request) {
     }
 
     const ai = new GoogleGenAI({ apiKey });
-    const response = await ai.models.generateContent({
-      model: 'gemini-3.6-flash',
+    const chunks = await ai.models.generateContentStream({
+      model: process.env.GEMINI_MODEL || 'gemini-3.6-flash',
       contents: message,
       config: {
         systemInstruction: SYSTEM_PROMPT,
@@ -43,8 +44,28 @@ export async function POST(request: Request) {
       },
     });
 
-    return NextResponse.json({
-      answer: response.text?.trim() || 'I could not generate an answer right now.',
+    const encoder = new TextEncoder();
+    const stream = new ReadableStream<Uint8Array>({
+      async start(controller) {
+        try {
+          for await (const chunk of chunks) {
+            if (request.signal.aborted) break;
+            if (chunk.text) controller.enqueue(encoder.encode(chunk.text));
+          }
+          controller.close();
+        } catch (error) {
+          console.error('AI Tutor stream error:', error);
+          controller.error(error);
+        }
+      },
+    });
+
+    return new Response(stream, {
+      headers: {
+        'Content-Type': 'text/plain; charset=utf-8',
+        'Cache-Control': 'no-store, no-transform',
+        'X-Content-Type-Options': 'nosniff',
+      },
     });
   } catch (error) {
     console.error('AI Tutor Gemini error:', error);
