@@ -1031,7 +1031,7 @@ export async function POST(
   if (isChallenge && challengeParticipantId) {
     const { data: linkedParticipant, error: linkError } = await admin
       .from('utme_challenge_participants')
-      .update({ exam_attempt_id: attempt.id })
+      .update({ exam_attempt_id: attempt.id, status: 'in_progress' })
       .eq('id', challengeParticipantId)
       .is('exam_attempt_id', null)
       .select('id')
