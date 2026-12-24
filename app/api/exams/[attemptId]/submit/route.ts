@@ -9,20 +9,26 @@ export async function POST(request: Request, { params }: { params: Promise<{ att
 
   const { attemptId } = await params;
   const body = await request.json().catch(() => ({}));
-  const autoSubmitted = body?.auto_submitted === true;
+  let autoSubmitted = body?.auto_submitted === true;
   const admin = createAdminClient();
-  const { data: attempt, error: attemptError } = await admin.from('exam_attempts').select('id, student_id, status, started_at, mode, config').eq('id', attemptId).single();
+  const { data: attempt, error: attemptError } = await admin.from('exam_attempts').select('id, student_id, status, started_at, duration_seconds, mode, config').eq('id', attemptId).single();
   if (attemptError || !attempt || attempt.student_id !== caller.id) return NextResponse.json({ error: 'Attempt not found.' }, { status: 404 });
 
   const config = (attempt.config ?? {}) as { round_id?: string | null; challenge?: { round_id?: string | null; participant_id?: string | null; global_deadline?: string | null } | null; cbt?: { total_questions?: number } | null };
   const roundId = config.round_id ?? config.challenge?.round_id ?? null;
   const isCbt = attempt.mode === 'cbt';
   const isChallenge = isCbt && Boolean(roundId) || attempt.mode === 'utme_challenge';
-  const isFourHundredExam = isCbt || isChallenge;
+  const isFourHundredExam = isChallenge || (isCbt && Number(config.cbt?.total_questions) === 180);
 
   if (attempt.status !== 'in_progress') return NextResponse.json({ success: true, already_submitted: true, challenge: isChallenge, results_hidden: isChallenge, message: isChallenge ? 'Your challenge has already been submitted. Results will be available when they are released.' : undefined });
 
   let challengeExpired = false;
+  const normalDeadline = attempt.duration_seconds && attempt.duration_seconds > 0
+    ? new Date(attempt.started_at).getTime() + attempt.duration_seconds * 1000
+    : null;
+  if (!isChallenge && attempt.mode !== 'practice' && normalDeadline !== null && Date.now() >= normalDeadline) {
+    autoSubmitted = true;
+  }
   if (isChallenge) {
     let deadline = config.challenge?.global_deadline ?? null;
     if (!deadline && roundId) {
@@ -47,13 +53,13 @@ export async function POST(request: Request, { params }: { params: Promise<{ att
   const fourHundredScore = isFourHundredExam ? Math.round(((result.correct_count / 180) * 400) * 100) / 100 : null;
   const savedScore = isFourHundredExam ? fourHundredScore! : result.score;
 
-  const { data: updatedAttempt, error: updateError } = await admin.from('exam_attempts').update({ status: isChallenge || autoSubmitted ? 'auto_submitted' : 'submitted', submitted_at: submittedAt, time_used_seconds: timeUsedSeconds, total_questions: result.total_questions, correct_count: result.correct_count, incorrect_count: result.incorrect_count, unanswered_count: result.unanswered_count, score: savedScore }).eq('id', attemptId).select('*').single();
+  const { data: updatedAttempt, error: updateError } = await admin.from('exam_attempts').update({ status: challengeExpired || autoSubmitted ? 'auto_submitted' : 'submitted', submitted_at: submittedAt, time_used_seconds: timeUsedSeconds, total_questions: result.total_questions, correct_count: result.correct_count, incorrect_count: result.incorrect_count, unanswered_count: result.unanswered_count, score: savedScore }).eq('id', attemptId).select('*').single();
   if (updateError || !updatedAttempt) { console.error('Exam finalization error:', updateError); return NextResponse.json({ error: 'Could not finalize exam.' }, { status: 500 }); }
 
   if (isChallenge) {
     if (!roundId) return NextResponse.json({ success: true, submitted: true, challenge: true, auto_submitted: challengeExpired || autoSubmitted, results_hidden: true, message: 'Your challenge has been submitted successfully.' });
-    const { data: participant, error: participantLookupError } = await admin.from('utme_challenge_participants').select('id, status').eq('round_id', roundId).eq('student_id', caller.id).maybeSingle();
-    if (participantLookupError || !participant) { console.error('Challenge participant lookup error:', participantLookupError); return NextResponse.json({ error: 'Challenge participant could not be identified.' }, { status: 500 }); }
+    const { data: participant, error: participantLookupError } = await admin.from('utme_challenge_participants').select('id, exam_attempt_id').eq('round_id', roundId).eq('student_id', caller.id).maybeSingle();
+    if (participantLookupError || !participant || participant.exam_attempt_id !== attemptId) { console.error('Challenge participant lookup error:', participantLookupError); return NextResponse.json({ error: 'Challenge participant could not be identified.' }, { status: 500 }); }
     const { error: participantUpdateError } = await admin.from('utme_challenge_participants').update({ score: fourHundredScore, status: 'submitted', submitted_at: submittedAt, rank: null }).eq('id', participant.id);
     if (participantUpdateError) { console.error('Challenge participant update error:', participantUpdateError); return NextResponse.json({ error: 'Challenge was submitted, but the participant result could not be saved.' }, { status: 500 }); }
     const { error: leaderboardError } = await admin.from('leaderboard_entries').upsert({ attempt_id: attemptId, student_id: caller.id, category: roundId, score: fourHundredScore, time_used_seconds: timeUsedSeconds }, { onConflict: 'attempt_id' });
