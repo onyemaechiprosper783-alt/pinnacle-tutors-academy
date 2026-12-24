@@ -154,8 +154,7 @@ alter table public.utme_challenge_participants
 update public.utme_challenge_participants p
 set
   status = case
-    when e.status::text in ('submitted', 'auto_submitted') then 'submitted'
-    when e.status::text = 'in_progress' then 'in_progress'
+    when e.status::text in ('submitted', 'auto_submitted', 'in_progress') then e.status::text
     else p.status
   end,
   submitted_at = coalesce(p.submitted_at, e.submitted_at),
