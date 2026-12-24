@@ -15,7 +15,7 @@ export async function PATCH(request: Request) {
     if (error) return NextResponse.json({ error: 'Could not hide challenge results.' }, { status: 500 });
     return NextResponse.json({ id: roundId, results_released: false });
   }
-  const { data: participants, error } = await admin.from('utme_challenge_participants').select('id, student_id, exam_attempt_id, score, time_used_seconds, status').eq('round_id', roundId).eq('status', 'submitted');
+  const { data: participants, error } = await admin.from('utme_challenge_participants').select('id, student_id, exam_attempt_id, score, time_used_seconds, status').eq('round_id', roundId).in('status', ['submitted', 'auto_submitted']);
   if (error) return NextResponse.json({ error: 'Could not load challenge participants.' }, { status: 500 });
   const ranked = [...(participants ?? [])].sort((a, b) => Number(b.score ?? 0) - Number(a.score ?? 0) || Number(a.time_used_seconds ?? Number.MAX_SAFE_INTEGER) - Number(b.time_used_seconds ?? Number.MAX_SAFE_INTEGER));
   let lastScore: number | null = null;
