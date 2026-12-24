@@ -19,3 +19,63 @@ create index if not exists questions_passage_id_idx on public.questions (passage
 create index if not exists student_access_access_key_id_idx on public.student_access (access_key_id);
 create index if not exists utme_challenge_participants_exam_attempt_id_idx on public.utme_challenge_participants (exam_attempt_id);
 create index if not exists utme_challenge_questions_question_id_idx on public.utme_challenge_questions (question_id);
+
+-- Index the common question eligibility filters used when creating exams.
+create index if not exists questions_modes_gin_idx
+  on public.questions using gin (modes);
+create index if not exists questions_active_subject_idx
+  on public.questions (subject_id)
+  where is_active = true;
+
+-- Score an attempt and persist per-question correctness in one database round-trip.
+-- This function is only executable by the trusted service role.
+create or replace function public.score_exam_attempt(p_attempt_id uuid)
+returns jsonb
+language plpgsql
+security definer
+set search_path = pg_catalog, public
+as $$
+declare
+  v_total integer := 0;
+  v_correct integer := 0;
+  v_incorrect integer := 0;
+  v_unanswered integer := 0;
+  v_score numeric := 0;
+begin
+  update public.attempt_questions aq
+  set is_correct = case
+    when aq.selected_answer is null then null
+    else coalesce(
+      upper(btrim(q.correct_answer)) = upper(btrim(aq.selected_answer)),
+      false
+    )
+  end
+  from public.questions q
+  where aq.attempt_id = p_attempt_id
+    and q.id = aq.question_id;
+
+  select
+    count(*)::integer,
+    count(*) filter (where aq.is_correct is true)::integer,
+    count(*) filter (where aq.selected_answer is null)::integer
+  into v_total, v_correct, v_unanswered
+  from public.attempt_questions aq
+  where aq.attempt_id = p_attempt_id;
+
+  v_incorrect := greatest(v_total - v_correct - v_unanswered, 0);
+  if v_total > 0 then
+    v_score := round((v_correct::numeric / v_total::numeric) * 10000) / 100;
+  end if;
+
+  return jsonb_build_object(
+    'total_questions', v_total,
+    'correct_count', v_correct,
+    'incorrect_count', v_incorrect,
+    'unanswered_count', v_unanswered,
+    'score', v_score
+  );
+end;
+$$;
+
+revoke all on function public.score_exam_attempt(uuid) from public, anon, authenticated;
+grant execute on function public.score_exam_attempt(uuid) to service_role;
