@@ -17,7 +17,7 @@ export async function GET() {
   const { data: attempts, error } = await admin
     .from('exam_attempts')
     .select(
-      'id, mode, subject_ids, status, started_at, submitted_at, duration_seconds, time_used_seconds, total_questions, correct_count, incorrect_count, unanswered_count, score'
+      'id, mode, subject_ids, config, status, started_at, submitted_at, duration_seconds, time_used_seconds, total_questions, correct_count, incorrect_count, unanswered_count, score'
     )
     .eq('student_id', caller.id)
     .order('started_at', { ascending: false })
@@ -30,5 +30,33 @@ export async function GET() {
     );
   }
 
-  return NextResponse.json({ attempts: attempts ?? [] });
+  const rows = attempts ?? [];
+  const challengeRoundIds = Array.from(new Set(rows
+    .map((attempt) => (attempt.config as { round_id?: string | null } | null)?.round_id)
+    .filter((id): id is string => Boolean(id))));
+
+  const releasedRounds = new Set<string>();
+  if (challengeRoundIds.length) {
+    const { data: rounds, error: roundsError } = await admin
+      .from('challenge_rounds')
+      .select('id, results_released')
+      .in('id', challengeRoundIds);
+    if (roundsError) {
+      console.error('Challenge result-release lookup failed:', roundsError);
+      return NextResponse.json({ error: 'Could not verify result availability.' }, { status: 503 });
+    }
+    for (const round of rounds ?? []) {
+      if (round.results_released) releasedRounds.add(round.id);
+    }
+  }
+
+  const safeAttempts = rows.map(({ config, ...attempt }) => {
+    const roundId = (config as { round_id?: string | null } | null)?.round_id;
+    const hideResult = Boolean(roundId) && !releasedRounds.has(roundId!);
+    return hideResult
+      ? { ...attempt, score: null, correct_count: null, incorrect_count: null, unanswered_count: null }
+      : attempt;
+  });
+
+  return NextResponse.json({ attempts: safeAttempts });
 }
