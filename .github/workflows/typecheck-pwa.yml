@@ -1,9 +1,13 @@
-name: Typecheck PWA
+name: Typecheck
 
 on:
   push:
     branches:
       - pwa
+      - repair/security-performance-2026-12
+  pull_request:
+    branches:
+      - master
   workflow_dispatch:
 
 permissions:
