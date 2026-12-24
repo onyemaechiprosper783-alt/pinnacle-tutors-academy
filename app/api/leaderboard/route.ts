@@ -11,6 +11,12 @@ export async function GET(request: Request) {
 
   const admin = createAdminClient();
 
+  // Legacy aggregate challenge categories have no round-level release state.
+  // Challenge results must be requested through the round-aware endpoint.
+  if (category === 'utme_challenge') {
+    return NextResponse.json([], { headers: { 'Cache-Control': 'no-store' } });
+  }
+
   // Challenge leaderboard categories are round UUIDs. They must never bypass
   // the admin-controlled result-release flag through this generic endpoint.
   if (/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(category)) {
