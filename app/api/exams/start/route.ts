@@ -759,7 +759,7 @@ export async function POST(
       student_id:
         caller.id,
 
-      mode: 'cbt',
+      mode,
 
       subject_ids:
         isSpecialCbt
