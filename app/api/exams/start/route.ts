@@ -185,12 +185,14 @@ export async function POST(
         duration_seconds:
           | number
           | null;
+        results_released: boolean;
       }
     | null = null;
 
   let challengeRemainingSeconds:
     | number
     | null = null;
+  let challengeParticipantId: string | null = null;
 
   if (isChallenge) {
     const {
@@ -204,7 +206,8 @@ export async function POST(
         is_active,
         activated_at,
         closes_at,
-        duration_seconds
+        duration_seconds,
+        results_released
       `)
       .eq('id', round_id)
       .single();
@@ -228,6 +231,29 @@ export async function POST(
     }
 
     challengeRound = round;
+
+    if (round.results_released) {
+      return NextResponse.json({ error: 'This challenge has already ended.' }, { status: 409 });
+    }
+
+    const { data: participant, error: participantError } = await admin
+      .from('utme_challenge_participants')
+      .select('id, exam_attempt_id')
+      .eq('round_id', round_id)
+      .eq('student_id', caller.id)
+      .maybeSingle();
+
+    if (participantError) {
+      console.error('Challenge participant check failed:', participantError);
+      return NextResponse.json({ error: 'Could not verify challenge registration.' }, { status: 503 });
+    }
+    if (!participant) {
+      return NextResponse.json({ error: 'You are not registered for this challenge.' }, { status: 403 });
+    }
+    if (participant.exam_attempt_id) {
+      return NextResponse.json({ error: 'A challenge attempt has already been started for your registration.' }, { status: 409 });
+    }
+    challengeParticipantId = participant.id;
 
     if (!round.is_active) {
       return NextResponse.json(
@@ -257,19 +283,20 @@ export async function POST(
     const now =
       Date.now();
 
-    const elapsedSeconds =
-      Math.floor(
-        (now - activatedAt) /
-          1000
-      );
+    if (now < activatedAt) {
+      return NextResponse.json({ error: 'This challenge has not started yet.' }, { status: 400 });
+    }
 
     const totalChallengeSeconds =
       round.duration_seconds ||
       120 * 60;
-
-    const remainingSeconds =
-      totalChallengeSeconds -
-      elapsedSeconds;
+    const configuredDeadline =
+      activatedAt + totalChallengeSeconds * 1000;
+    const closeDeadline = round.closes_at
+      ? new Date(round.closes_at).getTime()
+      : Number.POSITIVE_INFINITY;
+    const deadline = Math.min(configuredDeadline, closeDeadline);
+    const remainingSeconds = Math.floor((deadline - now) / 1000);
 
     if (remainingSeconds <= 0) {
       return NextResponse.json(
@@ -990,6 +1017,7 @@ export async function POST(
       'Attempt questions error:',
       attemptQuestionsError
     );
+    await admin.from('exam_attempts').delete().eq('id', attempt.id);
 
     return NextResponse.json(
       {
@@ -998,6 +1026,26 @@ export async function POST(
       },
       { status: 500 }
     );
+  }
+
+  if (isChallenge && challengeParticipantId) {
+    const { data: linkedParticipant, error: linkError } = await admin
+      .from('utme_challenge_participants')
+      .update({ exam_attempt_id: attempt.id })
+      .eq('id', challengeParticipantId)
+      .is('exam_attempt_id', null)
+      .select('id')
+      .maybeSingle();
+
+    if (linkError || !linkedParticipant) {
+      console.error('Challenge attempt link failed:', linkError);
+      await admin.from('attempt_questions').delete().eq('attempt_id', attempt.id);
+      await admin.from('exam_attempts').delete().eq('id', attempt.id);
+      return NextResponse.json(
+        { error: 'A challenge attempt has already been started for your registration.' },
+        { status: 409 }
+      );
+    }
   }
 
   /*
