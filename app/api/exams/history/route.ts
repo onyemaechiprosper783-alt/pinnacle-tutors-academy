@@ -32,7 +32,7 @@ export async function GET() {
 
   const rows = attempts ?? [];
   const challengeRoundIds = Array.from(new Set(rows
-    .map((attempt) => (attempt.config as { round_id?: string | null } | null)?.round_id)
+    .map((attempt) => { const config = attempt.config as { round_id?: string | null; challenge?: { round_id?: string | null } | null } | null; return config?.round_id ?? config?.challenge?.round_id; })
     .filter((id): id is string => Boolean(id))));
 
   const releasedRounds = new Set<string>();
