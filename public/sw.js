@@ -1,6 +1,5 @@
-const CACHE_NAME = 'pwa-cache-v4';
+const CACHE_NAME = 'pwa-cache-v5';
 const OFFLINE_URL = '/offline.html';
-
 const PRECACHE_URLS = [
   '/',
   OFFLINE_URL,
@@ -36,51 +35,44 @@ self.addEventListener('fetch', (event) => {
   const url = new URL(request.url);
   if (url.origin !== self.location.origin) return;
 
-  // Authentication, admin, signup and push-subscription requests must stay online.
-  if (
-    url.pathname.startsWith('/auth/') ||
-    url.pathname.startsWith('/admin') ||
-    url.pathname.startsWith('/api/auth/') ||
-    url.pathname.startsWith('/api/push/') ||
-    url.pathname.startsWith('/api/contact')
-  ) return;
+  // Never cache API responses or React Server Component payloads. They may
+  // contain account-specific data and must always reflect the current session.
+  if (url.pathname.startsWith('/api/') || request.headers.has('RSC')) return;
 
-  const isApiGet = url.pathname.startsWith('/api/');
-  const isAppResource =
-    request.destination === 'script' ||
-    request.destination === 'style' ||
-    request.destination === 'image' ||
-    request.destination === 'font' ||
-    request.headers.get('RSC') === '1';
-
-  // Previously visited app pages/data are available offline. Online sessions
-  // still get fresh data first; the cached response is the offline fallback.
   if (request.mode === 'navigate') {
     event.respondWith(
       fetch(request)
-        .then((response) => {
-          if (response.ok) {
-            const clone = response.clone();
-            caches.open(CACHE_NAME).then((cache) => cache.put(request, clone)).catch(() => {});
+        .catch(() => {
+          // Only the public home page is eligible for an offline navigation
+          // fallback. Authenticated pages are never written to Cache Storage.
+          if (url.pathname === '/') {
+            return caches.match('/').then((cached) => cached || caches.match(OFFLINE_URL));
           }
-          return response;
+          return caches.match(OFFLINE_URL);
         })
-        .catch(() => caches.match(request).then((cached) => cached || caches.match(OFFLINE_URL)))
     );
     return;
   }
 
+  const isStaticAsset =
+    request.destination === 'script' ||
+    request.destination === 'style' ||
+    request.destination === 'image' ||
+    request.destination === 'font';
+
+  if (!isStaticAsset) return;
+
+  // Cache-first is appropriate for versioned static assets, not user data.
   event.respondWith(
     caches.match(request).then((cached) => {
-      const network = fetch(request).then((response) => {
-        if (response.ok && (isApiGet || isAppResource)) {
-          const clone = response.clone();
-          caches.open(CACHE_NAME).then((cache) => cache.put(request, clone)).catch(() => {});
+      if (cached) return cached;
+      return fetch(request).then((response) => {
+        if (response.ok) {
+          const copy = response.clone();
+          caches.open(CACHE_NAME).then((cache) => cache.put(request, copy)).catch(() => {});
         }
         return response;
       });
-
-      return cached || network.catch(() => new Response('', { status: 503, statusText: 'Offline' }));
     })
   );
 });

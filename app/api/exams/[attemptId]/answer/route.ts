@@ -22,7 +22,7 @@ export async function POST(request: Request, { params }: { params: Promise<{ att
 
   const { data: attempt, error: attemptError } = await admin
     .from('exam_attempts')
-    .select('id, student_id, mode, status')
+    .select('id, student_id, mode, status, started_at, duration_seconds, config')
     .eq('id', attemptId)
     .single();
 
@@ -32,6 +32,20 @@ export async function POST(request: Request, { params }: { params: Promise<{ att
 
   if (attempt.status !== 'in_progress') {
     return NextResponse.json({ error: 'This exam has already been submitted.' }, { status: 409 });
+  }
+
+  const attemptConfig = (attempt.config ?? {}) as {
+    challenge?: { global_deadline?: string | null } | null;
+  };
+  const challengeDeadline = attemptConfig.challenge?.global_deadline
+    ? new Date(attemptConfig.challenge.global_deadline).getTime()
+    : null;
+  const normalDeadline = attempt.duration_seconds && attempt.duration_seconds > 0
+    ? new Date(attempt.started_at).getTime() + attempt.duration_seconds * 1000
+    : null;
+  const deadline = challengeDeadline ?? normalDeadline;
+  if (attempt.mode !== 'practice' && deadline !== null && Date.now() >= deadline) {
+    return NextResponse.json({ error: 'The exam time has ended. Submit your exam to see your result.' }, { status: 409 });
   }
 
   const { data: attemptQuestion, error: attemptQuestionError } = await admin

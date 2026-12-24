@@ -20,8 +20,20 @@ export default async function ProgressPage() {
   const profile = await getCurrentProfile();
   if (!profile) return null;
   const admin = createAdminClient();
-  const { data: attemptData } = await admin.from('exam_attempts').select('id, mode, status, started_at, submitted_at, score, correct_count, total_questions').eq('student_id', profile.id).in('mode', COUNTED_MODES).in('status', ['submitted', 'auto_submitted']).order('started_at', { ascending: true });
-  const attempts = (attemptData ?? []) as Attempt[];
+  const { data: attemptData } = await admin.from('exam_attempts').select('id, mode, status, started_at, submitted_at, score, correct_count, total_questions, config').eq('student_id', profile.id).in('mode', COUNTED_MODES).in('status', ['submitted', 'auto_submitted']).order('started_at', { ascending: true });
+  const rawAttempts = (attemptData ?? []) as (Attempt & { config?: { round_id?: string | null; challenge?: { round_id?: string | null } | null } | null })[];
+  const roundIds = [...new Set(rawAttempts.map((a) => a.config?.round_id ?? a.config?.challenge?.round_id).filter((id): id is string => Boolean(id)))];
+  const releasedRoundIds = new Set<string>();
+  if (roundIds.length) {
+    const { data: rounds } = await admin.from('challenge_rounds').select('id, results_released').in('id', roundIds);
+    for (const round of rounds ?? []) if (round.results_released) releasedRoundIds.add(round.id);
+  }
+  const attempts = rawAttempts
+    .filter((a) => {
+      const roundId = a.config?.round_id ?? a.config?.challenge?.round_id;
+      return !roundId || releasedRoundIds.has(roundId);
+    })
+    .map(({ config: _config, ...attempt }) => attempt);
   const attemptIds = attempts.map((attempt) => attempt.id);
   let subjectStats = new Map<string, SubjectStat>();
 

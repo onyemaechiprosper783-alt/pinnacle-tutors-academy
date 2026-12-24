@@ -21,7 +21,7 @@ const MORE_FEATURES = [
 ];
 
 type Testimonial = { id: string; student_name: string; exam_type: 'jamb' | 'waec'; score: string; year: number; message: string; photo_url: string | null };
-type AttemptSummary = { score: number | null; submitted_at: string | null; mode: string | null };
+type AttemptSummary = { score: number | null; submitted_at: string | null; mode: string | null; config?: { round_id?: string | null; challenge?: { round_id?: string | null } | null } | null };
 
 function getProgressMessage(attempts: AttemptSummary[]) {
   if (attempts.length === 0) return { title: 'Your journey starts here 🚀', text: 'Complete your first exam and your progress will appear here.' };
@@ -46,11 +46,23 @@ export default async function StudentDashboard() {
     const [{ data: testimonialData }, { data: attemptData }] = await Promise.all([
       admin.from('testimonials').select('id, student_name, exam_type, score, year, message, photo_url').eq('is_published', true).order('year', { ascending: false }).order('created_at', { ascending: false }).limit(10),
       profile?.id
-        ? admin.from('exam_attempts').select('score, submitted_at, mode').eq('student_id', profile.id).neq('status', 'in_progress').order('submitted_at', { ascending: false }).limit(5)
+        ? admin.from('exam_attempts').select('score, submitted_at, mode, config').eq('student_id', profile.id).neq('status', 'in_progress').order('submitted_at', { ascending: false }).limit(5)
         : Promise.resolve({ data: [], error: null }),
     ]);
     testimonials = (testimonialData ?? []) as Testimonial[];
-    attempts = (attemptData ?? []) as AttemptSummary[];
+    const rawAttempts = (attemptData ?? []) as AttemptSummary[];
+    const roundIds = [...new Set(rawAttempts.map((a) => a.config?.round_id ?? a.config?.challenge?.round_id).filter((id): id is string => Boolean(id)))];
+    const releasedRoundIds = new Set<string>();
+    if (roundIds.length) {
+      const { data: rounds } = await admin.from('challenge_rounds').select('id, results_released').in('id', roundIds);
+      for (const round of rounds ?? []) if (round.results_released) releasedRoundIds.add(round.id);
+    }
+    attempts = rawAttempts
+      .filter((a) => {
+        const roundId = a.config?.round_id ?? a.config?.challenge?.round_id;
+        return !roundId || releasedRoundIds.has(roundId);
+      })
+      .map(({ config: _config, ...attempt }) => attempt);
   } catch {
     testimonials = [];
     attempts = [];
