@@ -1,18 +1,12 @@
 import { NextResponse } from 'next/server';
 import { GoogleGenAI } from '@google/genai';
 import { getCurrentProfile } from '@/lib/supabase/server';
+import { createAdminClient } from '@/lib/supabase/admin';
 
 export const dynamic = 'force-dynamic';
 export const runtime = 'nodejs';
 
 const SYSTEM_PROMPT = `You are Nia, the AI Tutor for Pinnacle Tutors Academy. You are a patient, intelligent teacher. Explain answers clearly and at an appropriate student level. Prefer step-by-step teaching, examples, and simple language. Help with school subjects, exam preparation, concepts, calculations, writing, study skills, and general educational questions. If a student asks for an answer, explain the reasoning so they learn it. Never claim certainty when you are unsure; say what you know and suggest how to verify uncertain facts. Do not help a student cheat on an active exam or challenge.`;
-
-function looksLikeActiveAttempt(value: unknown) {
-  if (!value || typeof value !== 'object') return false;
-  const attempt = value as Record<string, unknown>;
-  const status = String(attempt.status ?? '').toLowerCase();
-  return ['in_progress', 'started', 'active', 'ongoing'].includes(status);
-}
 
 export async function POST(request: Request) {
   try {
@@ -24,7 +18,22 @@ export async function POST(request: Request) {
     if (!message) return NextResponse.json({ error: 'Message is required.' }, { status: 400 });
     if (message.length > 4000) return NextResponse.json({ error: 'Message is too long.' }, { status: 400 });
 
-    if (looksLikeActiveAttempt(body?.activeAttempt)) {
+    // Enforce the exam restriction on the server. Never trust a client-supplied
+    // activeAttempt flag because it can be omitted or edited by the browser.
+    const admin = createAdminClient();
+    const { data: activeAttempt, error: activeAttemptError } = await admin
+      .from('exam_attempts')
+      .select('id')
+      .eq('student_id', profile.id)
+      .eq('status', 'in_progress')
+      .limit(1)
+      .maybeSingle();
+
+    if (activeAttemptError) {
+      console.error('AI Tutor active-attempt check failed:', activeAttemptError);
+      return NextResponse.json({ error: 'Could not verify exam status. Please try again.' }, { status: 503 });
+    }
+    if (activeAttempt) {
       return NextResponse.json({ error: 'Nia is unavailable while you are writing an exam or challenge.' }, { status: 403 });
     }
 
