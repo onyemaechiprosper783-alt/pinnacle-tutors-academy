@@ -95,7 +95,7 @@ export async function GET(request: Request) {
         )
       `)
       .eq('round_id', roundId)
-      .eq('status', 'submitted')
+      .in('status', ['submitted', 'auto_submitted'])
       .order('score', {
         ascending: false,
         nullsFirst: false,
