@@ -146,6 +146,10 @@ alter table public.utme_challenge_participants
   add column if not exists submitted_at timestamptz,
   add column if not exists time_used_seconds integer;
 
+-- Challenge marks are scaled to 400 and can contain fractional marks.
+alter table public.utme_challenge_participants
+  alter column score type numeric(6,2) using score::numeric(6,2);
+
 -- Recover participant result fields from already-linked submitted attempts.
 update public.utme_challenge_participants p
 set
