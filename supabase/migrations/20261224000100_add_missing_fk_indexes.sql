@@ -139,3 +139,44 @@ $$;
 
 revoke all on function public.select_random_question_ids(uuid[], text, integer, text, text, integer, uuid) from public, anon, authenticated;
 grant execute on function public.select_random_question_ids(uuid[], text, integer, text, text, integer, uuid) to service_role;
+
+-- Align the challenge participant record with the fields used by the app.
+alter table public.utme_challenge_participants
+  add column if not exists status text not null default 'registered',
+  add column if not exists submitted_at timestamptz,
+  add column if not exists time_used_seconds integer;
+
+-- Recover participant result fields from already-linked submitted attempts.
+update public.utme_challenge_participants p
+set
+  status = case
+    when e.status::text in ('submitted', 'auto_submitted') then 'submitted'
+    when e.status::text = 'in_progress' then 'in_progress'
+    else p.status
+  end,
+  submitted_at = coalesce(p.submitted_at, e.submitted_at),
+  time_used_seconds = coalesce(p.time_used_seconds, e.time_used_seconds),
+  score = case
+    when e.score is not null then round(e.score)::integer
+    else p.score
+  end
+from public.exam_attempts e
+where p.exam_attempt_id = e.id;
+
+-- Browser clients must use the authenticated API routes. Never expose answer
+-- keys or allow client-side mutation of authoritative exam records.
+revoke all on table public.questions from anon, authenticated;
+revoke all on table public.questions_public from anon, authenticated;
+revoke insert, update, delete, truncate, references, trigger
+  on table public.exam_attempts from anon, authenticated;
+revoke insert, update, delete, truncate, references, trigger
+  on table public.attempt_questions from anon, authenticated;
+revoke all on table public.leaderboard_entries from anon, authenticated;
+revoke all on table public.utme_challenge_participants from anon, authenticated;
+revoke all on table public.utme_challenge_questions from anon, authenticated;
+
+-- Keep read-only access to a student's own attempt and answer rows under RLS.
+grant select on table public.exam_attempts to authenticated;
+grant select on table public.attempt_questions to authenticated;
+-- Server-side API routes use service_role for the safe question view.
+grant select on table public.questions_public to service_role;
