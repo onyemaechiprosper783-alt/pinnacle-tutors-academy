@@ -111,7 +111,7 @@ begin
     and q.modes @> array[p_mode]::text[]
     and q.subject_id = any(p_subject_ids)
     and (p_specific_subject_id is null or q.subject_id = p_specific_subject_id)
-    and (p_difficulty is null or q.difficulty = p_difficulty)
+    and (p_difficulty is null or q.difficulty::text = p_difficulty)
     and (p_exam_type is null or q.exam_type::text = p_exam_type)
     and (p_year is null or q.year = p_year);
 
@@ -128,7 +128,7 @@ begin
     and q.modes @> array[p_mode]::text[]
     and q.subject_id = any(p_subject_ids)
     and (p_specific_subject_id is null or q.subject_id = p_specific_subject_id)
-    and (p_difficulty is null or q.difficulty = p_difficulty)
+    and (p_difficulty is null or q.difficulty::text = p_difficulty)
     and (p_exam_type is null or q.exam_type::text = p_exam_type)
     and (p_year is null or q.year = p_year)
   order by q.id
