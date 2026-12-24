@@ -30,7 +30,7 @@ export async function POST(request: Request) {
   const admin = createAdminClient();
   const { data: round, error: roundError } = await admin
     .from('challenge_rounds')
-    .select('id, title, difficulty, question_count, duration_seconds, opens_at, closes_at, is_active, activated_at')
+    .select('id, title, difficulty, question_count, duration_seconds, opens_at, closes_at, is_active, activated_at, results_released')
     .eq('id', round_id)
     .single();
 
@@ -38,13 +38,15 @@ export async function POST(request: Request) {
 
   const now = new Date();
   if (!round.is_active) return NextResponse.json({ error: 'This challenge round is not active.' }, { status: 400 });
+  if (round.results_released) return NextResponse.json({ error: 'This challenge has already ended.' }, { status: 409 });
+  if (!round.activated_at) return NextResponse.json({ error: 'This challenge has not been activated yet.' }, { status: 400 });
   if (round.opens_at && new Date(round.opens_at) > now) return NextResponse.json({ error: 'This challenge round has not opened yet.' }, { status: 400 });
   if (round.closes_at && new Date(round.closes_at) <= now) return NextResponse.json({ error: 'This challenge round has already closed.' }, { status: 400 });
 
   // The challenge has one global clock. It starts when the admin activates
   // the round, not when an individual student joins it.
   const configuredDuration = Math.max(1, round.duration_seconds ?? 120 * 60);
-  const activatedAt = round.activated_at ? new Date(round.activated_at) : now;
+  const activatedAt = new Date(round.activated_at);
   const configuredDeadline = new Date(activatedAt.getTime() + configuredDuration * 1000);
   const explicitClose = round.closes_at ? new Date(round.closes_at) : null;
   const globalDeadline = explicitClose && explicitClose < configuredDeadline ? explicitClose : configuredDeadline;
@@ -155,13 +157,18 @@ export async function POST(request: Request) {
     return NextResponse.json({ error: 'Could not create the challenge question paper.' }, { status: 500 });
   }
 
-  const { error: participantUpdateError } = await admin
+  const { data: linkedParticipant, error: participantUpdateError } = await admin
     .from('utme_challenge_participants')
-    .update({ exam_attempt_id: attempt.id })
-    .eq('id', participantId);
-  if (participantUpdateError) {
+    .update({ exam_attempt_id: attempt.id, status: 'in_progress' })
+    .eq('id', participantId)
+    .is('exam_attempt_id', null)
+    .select('id')
+    .maybeSingle();
+  if (participantUpdateError || !linkedParticipant) {
     console.error('Challenge participant attempt-link error:', participantUpdateError);
-    return NextResponse.json({ error: 'Challenge started, but the participant record could not be linked.' }, { status: 500 });
+    await admin.from('attempt_questions').delete().eq('attempt_id', attempt.id);
+    await admin.from('exam_attempts').delete().eq('id', attempt.id);
+    return NextResponse.json({ error: 'A challenge attempt has already been started for your registration.' }, { status: 409 });
   }
 
   return NextResponse.json({ participant_id: participantId, attempt_id: attempt.id, question_count: 180, duration_seconds: attempt.duration_seconds, global_deadline: globalDeadline.toISOString() });
