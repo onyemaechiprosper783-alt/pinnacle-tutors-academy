@@ -79,3 +79,63 @@ $$;
 
 revoke all on function public.score_exam_attempt(uuid) from public, anon, authenticated;
 grant execute on function public.score_exam_attempt(uuid) to service_role;
+
+-- Select only the requested question IDs in the database instead of transferring
+-- the entire eligible question bank to a serverless function.
+create or replace function public.select_random_question_ids(
+  p_subject_ids uuid[],
+  p_mode text,
+  p_question_count integer,
+  p_difficulty text default null,
+  p_exam_type text default null,
+  p_year integer default null,
+  p_specific_subject_id uuid default null
+)
+returns table(question_id uuid)
+language plpgsql
+security definer
+set search_path = pg_catalog, public
+as $$
+declare
+  v_total bigint;
+  v_offset bigint;
+begin
+  if p_question_count is null or p_question_count < 1 then
+    raise exception 'Question count must be positive';
+  end if;
+
+  select count(*)
+  into v_total
+  from public.questions q
+  where q.is_active = true
+    and q.modes @> array[p_mode]::text[]
+    and q.subject_id = any(p_subject_ids)
+    and (p_specific_subject_id is null or q.subject_id = p_specific_subject_id)
+    and (p_difficulty is null or q.difficulty = p_difficulty)
+    and (p_exam_type is null or q.exam_type::text = p_exam_type)
+    and (p_year is null or q.year = p_year);
+
+  if v_total = 0 then
+    return;
+  end if;
+
+  v_offset := floor(random() * greatest(v_total - p_question_count + 1, 1));
+
+  return query
+  select q.id
+  from public.questions q
+  where q.is_active = true
+    and q.modes @> array[p_mode]::text[]
+    and q.subject_id = any(p_subject_ids)
+    and (p_specific_subject_id is null or q.subject_id = p_specific_subject_id)
+    and (p_difficulty is null or q.difficulty = p_difficulty)
+    and (p_exam_type is null or q.exam_type::text = p_exam_type)
+    and (p_year is null or q.year = p_year)
+  order by q.id
+  offset v_offset
+  limit p_question_count;
+end;
+$$;
+
+revoke all on function public.select_random_question_ids(uuid[], text, integer, text, text, integer, uuid) from public, anon, authenticated;
+grant execute on function public.select_random_question_ids(uuid[], text, integer, text, text, integer, uuid) to service_role;
